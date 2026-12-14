@@ -2,33 +2,8 @@
 # Run: powershell -STA -ExecutionPolicy Bypass -File tests\play.tests.ps1
 # Close VLC first, and do not use the keyboard or mouse while it runs (about one minute).
 param([string]$VlcFolder) # test another VLC version: the folder that holds its vlc.exe
-$ErrorActionPreference = 'Stop'
-if (Get-Process vlc -ErrorAction SilentlyContinue) { throw 'Close VLC first.' }
-if (-not $VlcFolder) { $VlcFolder = Split-Path (Get-ItemProperty HKLM:\SOFTWARE\VideoLAN\VLC).'(default)' }
-$repo = Split-Path $PSScriptRoot
-$port = 42999
-$script:failed = 0
-# The folder name has a letter outside English, like many Windows user names.
-$root = Join-Path $env:TEMP "explorer-order-play-test-$([char]0xF1)-$PID"
-$vlc = "$root\vlc\vlc.exe"
-$data = "$root\vlc\portable" # VLC keeps its settings here when this folder exists
-$videos = "$root\videos"
+. "$PSScriptRoot\isolated-vlc.ps1" $VlcFolder 'explorer_order', 'video_rotate'
 
-function Check($name, $actual, $expected) {
-    if ("$actual" -ceq "$expected") { "PASS  $name" }
-    else { $script:failed++; "FAIL  $name`n        expected [$expected]`n        actual   [$actual]" }
-}
-# Asks VLC itself, through its remote control interface.
-function Ask($command) {
-    $client = New-Object Net.Sockets.TcpClient
-    foreach ($try in 1..40) { try { $client.Connect('127.0.0.1', $port); break } catch { Start-Sleep -Milliseconds 250 } }
-    $stream = $client.GetStream(); $stream.ReadTimeout = 800
-    $bytes = [Text.Encoding]::UTF8.GetBytes("$command`n"); $stream.Write($bytes, 0, $bytes.Length)
-    $buffer = New-Object byte[] 65536; $reply = New-Object IO.MemoryStream
-    try { while (($n = $stream.Read($buffer, 0, $buffer.Length)) -gt 0) { $reply.Write($buffer, 0, $n) } } catch { }
-    $client.Close()
-    [Text.Encoding]::UTF8.GetString($reply.ToArray())
-}
 function Short($text) { ([regex]::Matches($text, 'clip (\w+)') | ForEach-Object { $_.Groups[1].Value }) -join ' ' }
 function Playlist { Short ((Ask 'playlist') -split "`n" -match '^\|' -join "`n") }
 function Playing { Short ((Ask 'get_title') -split "`n" | Where-Object { $_ -match 'clip' } | Select-Object -Last 1) }
@@ -36,15 +11,11 @@ function Open($file) { # not Start-Process -Wait: that would also wait for VLC t
     [Diagnostics.Process]::Start("$root\ExplorerOrder.exe", "`"$vlc`" `"$videos\$file`"").WaitForExit()
     Start-Sleep -Milliseconds 1500
 }
-function Close-Vlc { Get-Process vlc -ErrorAction SilentlyContinue | Where-Object Path -eq $vlc | Stop-Process; Start-Sleep 1 }
-
-New-Item $videos, "$data\lua\intf", "$root\Roaming" -ItemType Directory -Force | Out-Null
-Copy-Item "$VlcFolder\*" "$root\vlc" -Recurse -Force
+# The launcher looks for VLC's settings in %APPDATA%\vlc.
+New-Item "$root\Roaming" -ItemType Directory | Out-Null
 New-Item "$root\Roaming\vlc" -ItemType Junction -Value $data | Out-Null
 $env:APPDATA = "$root\Roaming"
 & "$env:WINDIR\Microsoft.NET\Framework\v4.0.30319\csc.exe" -nologo -target:winexe "-out:$root\ExplorerOrder.exe" "$repo\ExplorerOrder.cs"
-Copy-Item "$repo\explorer_order.lua" "$data\lua\intf"
-[IO.File]::WriteAllText("$data\vlcrc", "qt-privacy-ask=0`r`nrc-host=127.0.0.1:$port`r`nrc-quiet=1`r`nextraintf=oldrc:luaintf`r`nlua-intf=explorer_order`r`n")
 
 # One minute of silence each. Names with characters that are special in web addresses; sizes differ.
 foreach ($f in @('clip 1.avi', 61), @('clip 2 #5.avi', 90), @("clip 3 $([char]0x65E5) & 50%.avi", 70), @('clip 10.avi', 80), @('notes.txt', 60)) {
@@ -55,7 +26,6 @@ foreach ($f in @('clip 1.avi', 61), @('clip 2 #5.avi', 90), @("clip 3 $([char]0x
     $sound = New-Object byte[] $length; for ($i = 0; $i -lt $length; $i++) { $sound[$i] = 128 }
     [IO.File]::WriteAllBytes("$videos\$($f[0])", [byte[]]($header + $sound))
 }
-"VLC $((Get-Item $vlc).VersionInfo.ProductVersion)"
 try {
     '--- VLC closed, no Explorer window: by name, the way Explorer sorts names'
     Open 'clip 2 #5.avi'
@@ -87,14 +57,14 @@ try {
     Close-Vlc
 
     '--- preferences were reset, so the script is off'
-    [IO.File]::WriteAllText("$data\vlcrc", "qt-privacy-ask=0`r`nrc-host=127.0.0.1:$port`r`nrc-quiet=1`r`nextraintf=oldrc`r`n")
+    Write-Vlcrc 'extraintf=oldrc'
     Open "clip 3 $([char]0x65E5) & 50%.avi"
     Check 'the video still plays' (Playing) '3'
 }
 finally {
     Close-Vlc
     (Get-Item "$root\Roaming\vlc").Delete() # the link only, not what it points to
-    Remove-Item $root -Recurse -Force
+    Remove-IsolatedVlc
 }
 "$script:failed failed."
 exit $script:failed

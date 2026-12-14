@@ -9,23 +9,23 @@
 param([switch]$Uninstall)
 $ErrorActionPreference = 'Stop'
 
-$folder   = "$env:LOCALAPPDATA\ExplorerOrder"
-$exe      = "$folder\ExplorerOrder.exe"
-$vlcrc    = "$env:APPDATA\vlc\vlcrc"
-$original = "$folder\vlcrc.original" # the settings as they were before the first install
-$script   = "$env:APPDATA\vlc\lua\intf\explorer_order.lua"
+$folder  = "$env:LOCALAPPDATA\ExplorerOrder"
+$exe     = "$folder\ExplorerOrder.exe"
+$vlcrc   = "$env:APPDATA\vlc\vlcrc"
+$keyFile = "$env:APPDATA\vlc\video-rotate-key.txt"
+$scripts = "$env:APPDATA\vlc\lua\intf"
+$ours    = 'explorer_order', 'video_rotate'
+$entries = $ours | ForEach-Object { "luaintf{intf=$_}" } # how VLC's "extraintf" setting names a script
 
-# --- VLC settings file: one "name=value" per line, "#name=" when the default is used ---
-function Read-Settings($path) { if (Test-Path $path) { [IO.File]::ReadAllText($path) } else { '' } }
-function Get-Line($text, $name) { [regex]::Match($text, "(?m)^#?$name=[^\r\n]*").Value }
-function Get-Value($text, $name) { [regex]::Match($text, "(?m)^$name=([^\r\n]*)").Groups[1].Value }
-function Set-Line($text, $name, $line) {
-    $old = [regex]::Match($text, "(?m)^#?$name=[^\r\n]*(\r?\n)?")
-    if (-not $old.Success) { return $(if ($line) { "$text$line`r`n" } else { $text }) }
-    if ($line) { $line += $old.Groups[1].Value }
-    $text.Remove($old.Index, $old.Length).Insert($old.Index, $line)
+# VLC's settings file has one "name=value" per line, or "#name=" when the default is used.
+$settings = if (Test-Path $vlcrc) { [IO.File]::ReadAllText($vlcrc) } else { '' }
+$others = @([regex]::Match($settings, '(?m)^extraintf=([^\r\n]*)').Groups[1].Value -split ':' | Where-Object { $_ -and $_ -notin $entries })
+function Save-Interfaces($list) { # changes only the "extraintf" line
+    $line = if ($list) { "extraintf=$($list -join ':')" } else { '#extraintf=' }
+    $old = [regex]::Match($settings, '(?m)^#?extraintf=[^\r\n]*')
+    $new = if ($old.Success) { $settings.Remove($old.Index, $old.Length).Insert($old.Index, $line) } else { "$settings$line`r`n" }
+    [IO.File]::WriteAllText($vlcrc, $new, (New-Object Text.UTF8Encoding $true))
 }
-function Save-Settings($text) { [IO.File]::WriteAllText($vlcrc, $text, (New-Object Text.UTF8Encoding $true)) }
 
 $session = (Get-Process -Id $PID).SessionId
 if (Get-Process vlc -ErrorAction SilentlyContinue | Where-Object SessionId -eq $session) {
@@ -52,19 +52,11 @@ if ($Uninstall) {
         }
     }
 
-    # 2. VLC settings: undo our two values and keep everything else the user changed since.
-    $now = Read-Settings $vlcrc
-    $before = Read-Settings $original
-    $text = $now
-    if ((Get-Value $now 'lua-intf') -eq 'explorer_order') { $text = Set-Line $text 'lua-intf' (Get-Line $before 'lua-intf') }
-    if ((Get-Value $before 'extraintf') -split ':' -notcontains 'luaintf') {
-        $others = ((Get-Value $now 'extraintf') -split ':' | Where-Object { $_ -and $_ -ne 'luaintf' }) -join ':'
-        $text = Set-Line $text 'extraintf' $(if ($others) { "extraintf=$others" } else { Get-Line $before 'extraintf' })
-    }
-    if ($text -cne $now) { Save-Settings $text }
+    # 2. VLC settings: take out our two scripts and keep everything else.
+    if ($settings) { Save-Interfaces $others }
 
     # 3. Files.
-    $script, $folder | Where-Object { Test-Path $_ } | Remove-Item -Recurse -Force
+    @($ours | ForEach-Object { "$scripts\$_.lua" }) + $keyFile + $folder | Where-Object { Test-Path $_ } | Remove-Item -Recurse -Force
     'Uninstalled. VLC opens videos the normal way again.'
     return
 }
@@ -79,31 +71,29 @@ $version = [version]('{0}.{1}.{2}' -f $info.ProductMajorPart, $info.ProductMinor
 if ($version -lt '3.0.2' -or $version -ge '4.0') { throw "VLC $version is not supported. Use VLC 3.0.2 or a newer 3.x version." }
 
 $ansi = [Text.Encoding]::Default # the Windows language's own character set, the only one VLC uses for script paths
-if ($ansi.GetString($ansi.GetBytes($script)) -cne $script) {
-    throw "VLC cannot load scripts from $script, because the path has characters outside your Windows language."
+if ($ansi.GetString($ansi.GetBytes($scripts)) -cne $scripts) {
+    throw "VLC cannot load scripts from $scripts, because the path has characters outside your Windows language."
 }
 
 # 1. Program files. Compiled here, from the source you can read, with the compiler that is part of Windows.
-New-Item $folder, (Split-Path $script) -ItemType Directory -Force | Out-Null
+New-Item $folder, $scripts -ItemType Directory -Force | Out-Null
 if ($PSScriptRoot -ne $folder) { # to repair or uninstall after the download is deleted
-    Copy-Item "$PSScriptRoot\install.ps1", "$PSScriptRoot\ExplorerOrder.cs", "$PSScriptRoot\explorer_order.lua" $folder
+    Copy-Item "$PSScriptRoot\install.ps1", "$PSScriptRoot\ExplorerOrder.cs" $folder
+    $ours | ForEach-Object { Copy-Item "$PSScriptRoot\$_.lua" $folder }
 }
 & "$env:WINDIR\Microsoft.NET\Framework\v4.0.30319\csc.exe" -nologo -target:winexe -optimize+ "-out:$exe" "$folder\ExplorerOrder.cs"
 if ($LASTEXITCODE) { throw 'Compiling ExplorerOrder.cs failed.' }
-Copy-Item "$folder\explorer_order.lua" $script
+$ours | ForEach-Object { Copy-Item "$folder\$_.lua" $scripts }
 
-# 2. VLC settings: load our script, next to any other interface the user has turned on.
-$text = Read-Settings $vlcrc
-if (-not (Test-Path $original)) { [IO.File]::WriteAllText($original, $text) }
-$replaced = Get-Value $text 'lua-intf'
-$interfaces = @((Get-Value $text 'extraintf') -split ':' | Where-Object { $_ })
-if ($interfaces -notcontains 'luaintf') { $interfaces += 'luaintf' }
-$text = Set-Line $text 'extraintf' "extraintf=$($interfaces -join ':')"
-$text = Set-Line $text 'lua-intf' 'lua-intf=explorer_order'
-Save-Settings $text
-if ($replaced -and $replaced -ne 'explorer_order') {
-    Write-Warning "VLC can load only one script this way. '$replaced' is off until you uninstall this."
-}
+# 2. VLC settings: load our two scripts, next to any other interface the user has turned on.
+Save-Interfaces ($others + $entries)
+
+# The key that rotates the video. It stays as it is when the user has chosen another one.
+if (-not (Test-Path $keyFile)) { Set-Content $keyFile '3' }
+$key = "$(Get-Content $keyFile -TotalCount 1)".Trim()
+$users = [regex]::Matches($settings, '(?m)^#?(?:global-)?key-([^=\r\n]+)=([^\r\n]*)') |
+    Where-Object { $_.Groups[2].Value -split "`t" -contains $key } | ForEach-Object { $_.Groups[1].Value }
+if ($users) { Write-Warning "VLC already uses the key '$key' for: $($users -join ', '). Both will happen. Write another key in $keyFile." }
 
 # 3. Registry: a per-user command that takes priority over VLC's own, which stays as it is.
 #    Applications\vlc.exe is the "VLC media player" entry in the Open with list.

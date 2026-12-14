@@ -19,13 +19,14 @@ function Reset($vlcrc) {
     if ($null -ne $vlcrc) { [IO.File]::WriteAllText("$env:APPDATA\vlc\vlcrc", $vlcrc) }
 }
 function Installer([switch]$Uninstall) {
-    $script:message = try { & "$root\download\install.ps1" -Uninstall:$Uninstall } catch { "ERROR: $_" }
+    $script:message = try { & "$root\download\install.ps1" -Uninstall:$Uninstall 3>&1 | Out-String } catch { "ERROR: $_" }
 }
 function Settings { if (Test-Path "$env:APPDATA\vlc\vlcrc") { [IO.File]::ReadAllText("$env:APPDATA\vlc\vlcrc") } }
 function Option($name) { [regex]::Match("$(Settings)", "(?m)^$name=([^\r\n]*)").Groups[1].Value }
 function Command($name) { (Get-ItemProperty "HKCU:\Software\Classes\$name\shell\Open\command" -ErrorAction SilentlyContinue).'(default)' }
 function Hooks { @(Get-ChildItem HKCU:\Software\Classes -Recurse | Where-Object { $_.GetValue('') -like '*ExplorerOrder.exe*' }).Count }
 
+$ours = 'luaintf{intf=explorer_order}:luaintf{intf=video_rotate}'
 $env:APPDATA = "$root\Roaming"; $env:LOCALAPPDATA = "$root\Local"
 New-Item "Registry::$key" -Force | Out-Null
 Remove-PSDrive HKCU
@@ -34,19 +35,21 @@ try {
     '--- VLC was installed but never opened (no settings file yet)'
     Reset $null
     Installer
-    Check 'VLC loads Lua interfaces' (Option extraintf) 'luaintf'
-    Check 'VLC loads our script' (Option lua-intf) 'explorer_order'
+    Check 'VLC loads our two scripts' (Option extraintf) $ours
+    Check 'the rotate key is 3' (Get-Content "$env:APPDATA\vlc\video-rotate-key.txt") '3'
+    Check 'no warning' ($script:message -match 'already') 'False'
     Check 'every video type and the Open with entry are hooked' (Hooks) 58
     Installer -Uninstall
     Check 'uninstall removes every hook' (Hooks) 0
     Check 'uninstall leaves no files' (@(Get-ChildItem $env:APPDATA, $env:LOCALAPPDATA -Recurse -File | Where-Object Name -ne 'vlcrc').Count) 0
-    Check 'uninstall turns the script off' (Option lua-intf) ''
+    Check 'uninstall turns the scripts off' (Option extraintf) ''
 
     '--- the user already has a web interface and a Lua script of their own'
-    $mine = "# comment`r`nextraintf=http`r`nlua-intf=my_script`r`nkey-next=2`r`n"
+    $mine = "# comment`r`nextraintf=http:luaintf`r`nlua-intf=my_script`r`nkey-next=2`r`n"
     Reset $mine
     Installer
-    Check 'the web interface stays on' (Option extraintf) 'http:luaintf'
+    Check 'the web interface stays on' (Option extraintf) "http:luaintf:$ours"
+    Check 'their own script stays on' (Option lua-intf) 'my_script'
     Check 'unrelated settings stay' (Option key-next) '2'
     Installer # a second install must not lose the original values
     Installer -Uninstall
@@ -57,6 +60,15 @@ try {
     Reset $default
     Installer; Installer -Uninstall
     Check 'uninstall restores the exact settings' (Settings) $default
+
+    '--- the rotate key'
+    Reset "#key-prev=p`r`nkey-next=Media Next Track`t3`r`n#extraintf=`r`n"
+    Installer
+    Check 'a warning names the VLC shortcut that already uses 3' ($script:message -match "already.*next") 'True'
+    Set-Content "$env:APPDATA\vlc\video-rotate-key.txt" 'Ctrl+r'
+    Installer
+    Check 'installing again keeps the key the user chose' (Get-Content "$env:APPDATA\vlc\video-rotate-key.txt") 'Ctrl+r'
+    Check 'no warning for a free key' ($script:message -match 'already') 'False'
 
     '--- the user already customized how VLC opens files'
     Reset $default
@@ -86,7 +98,7 @@ try {
     Check 'the program still exists' (Test-Path $exe) 'True'
     [IO.File]::WriteAllText("$env:APPDATA\vlc\vlcrc", $default) # VLC preferences were reset
     $script:message = try { & "$(Split-Path $exe)\install.ps1" } catch { "ERROR: $_" }
-    Check 'the installed copy can repair itself' (Option lua-intf) 'explorer_order'
+    Check 'the installed copy can repair itself' (Option extraintf) $ours
     $script:message = try { & "$(Split-Path $exe)\install.ps1" -Uninstall } catch { "ERROR: $_" }
     Check 'the installed copy can uninstall itself' (Hooks) 0
 }

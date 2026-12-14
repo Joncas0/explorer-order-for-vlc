@@ -53,8 +53,7 @@ public static class ExplorerOrder
         string settings = File.ReadAllText(Path.Combine(data, "vlcrc"));
         return FileVersionInfo.GetVersionInfo(vlc).ProductMajorPart == 3
             && File.Exists(Path.Combine(data, @"lua\intf\explorer_order.lua"))
-            && Regex.IsMatch(settings, @"(?m)^lua-intf=explorer_order\s*$")
-            && Regex.IsMatch(settings, @"(?m)^extraintf=.*\bluaintf\b");
+            && Regex.IsMatch(settings, @"(?m)^extraintf=.*luaintf\{intf=explorer_order\}");
     }
 
     static bool PlayInOrder(string vlc, string queue, string[] order, string video)
