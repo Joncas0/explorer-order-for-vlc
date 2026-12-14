@@ -1,0 +1,193 @@
+// Explorer Order for VLC - launcher. Copyright (C) 2026 Joncas0
+// SPDX-License-Identifier: GPL-2.0-or-later
+//
+// Windows runs "ExplorerOrder.exe <vlc.exe> <video>" when a video is opened. This reads the
+// file order shown in Explorer, writes it to explorer-order.txt, and lets VLC (explorer_order.lua) play it.
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using System.Runtime.InteropServices;
+using System.Text.RegularExpressions;
+using System.Threading;
+
+[assembly: AssemblyTitle("Explorer Order (plays in VLC)")] // the name Windows shows in the Open with list
+
+public static class ExplorerOrder
+{
+    // install.ps1 reads this list to know which types to connect to this program.
+    public static readonly HashSet<string> VideoTypes = new HashSet<string>((
+        ".3g2 .3gp .3gp2 .3gpp .amv .asf .avi .bik .divx .drc .dv .dvr-ms .evo .f4v .flv .gvi .gxf .m1v .m2t .m2ts " +
+        ".m2v .m4v .mkv .mov .mp2v .mp4 .mp4v .mpe .mpeg .mpeg1 .mpeg2 .mpeg4 .mpg .mpv2 .mts .mtv .mxf .nsv .nuv " +
+        ".ogm .ogv .ogx .rec .rm .rmvb .rpl .thp .tod .tp .ts .tts .vob .vro .webm .wmv .wtv .xesc").Split(' '));
+
+    const uint Selection = 1, AllView = 2, ViewOrder = 0x80000000; // SVGIO_*
+
+    [STAThread]
+    static void Main(string[] args)
+    {
+        if (args.Length != 2) return;
+        string vlc = args[0], video = args[1];
+        try
+        {
+            string data = Path.Combine(Environment.GetEnvironmentVariable("APPDATA"), "vlc");
+            // "Open with" also sends music and other files here; those play the normal way.
+            if (IsVideo(video) && ScriptIsOn(vlc, data))
+            {
+                string[] order = FilesInExplorerOrder(video);
+                if (order.Length == 0) return; // another launch of this multi-selection does the work
+                if (PlayInOrder(vlc, Path.Combine(data, "explorer-order.txt"), order, video)) return;
+            }
+        }
+        catch (Exception e) { Trace.WriteLine("ExplorerOrder: " + e); }
+
+        // Whatever went wrong above, the opened video must still play.
+        Process.Start(vlc, "--started-from-file \"" + video + "\"");
+    }
+
+    /// False after the user resets VLC's preferences, restores an old copy of them, or moves to VLC 4.
+    static bool ScriptIsOn(string vlc, string data)
+    {
+        string settings = File.ReadAllText(Path.Combine(data, "vlcrc"));
+        return FileVersionInfo.GetVersionInfo(vlc).ProductMajorPart == 3
+            && File.Exists(Path.Combine(data, @"lua\intf\explorer_order.lua"))
+            && Regex.IsMatch(settings, @"(?m)^lua-intf=explorer_order\s*$")
+            && Regex.IsMatch(settings, @"(?m)^extraintf=.*\bluaintf\b");
+    }
+
+    static bool PlayInOrder(string vlc, string queue, string[] order, string video)
+    {
+        int start = Array.FindIndex(order, f => Same(f, video)) + 1;
+        if (start == 0) return false;
+        string temp = queue + "." + Process.GetCurrentProcess().Id;
+        File.WriteAllLines(temp, new[] { start.ToString() }.Concat(order)); // UTF-8, no BOM
+        File.Delete(queue);
+        File.Move(temp, queue); // VLC never sees a half-written file
+
+        AllowSetForegroundWindow(-1); // let VLC come to the front
+        int session = Process.GetCurrentProcess().SessionId; // ignore VLC of other signed-in users
+        bool running = Process.GetProcessesByName("vlc").Any(p => p.SessionId == session);
+        if (!running) Process.Start(vlc);
+
+        // VLC deletes the file when it takes it. Starting VLC can take long on a slow disk.
+        var waited = Stopwatch.StartNew();
+        while (waited.Elapsed.TotalSeconds < (running ? 5 : 60))
+        {
+            if (!File.Exists(queue)) return true;
+            Thread.Sleep(50);
+        }
+        File.Delete(queue);
+        return false;
+    }
+
+    /// Videos in the order Explorer shows them. Empty when several files were opened
+    /// together and this is not the first one.
+    public static string[] FilesInExplorerOrder(string video)
+    {
+        IntPtr foreground = GetForegroundWindow();
+        string[] best = null;
+        var windows = (IShellWindows)Activator.CreateInstance(
+            Type.GetTypeFromCLSID(new Guid("9BA05972-F6A8-11CF-A442-00A0C90A8F39")));
+        for (int i = 0; i < windows.Count; i++)
+        {
+            try
+            {
+                var provider = windows.Item(i) as IServiceProvider;
+                if (provider == null) continue;
+                Guid service = new Guid("4C96BE40-915C-11CF-99D3-00AA004AE837"); // SID_STopLevelBrowser
+                Guid browserId = typeof(IShellBrowser).GUID;
+                var browser = (IShellBrowser)provider.QueryService(ref service, ref browserId);
+                var view = (IFolderView)browser.QueryActiveShellView();
+
+                // The opened file is always selected in the window it was opened from.
+                string[] selected = Paths(view, Selection);
+                if (!selected.Any(f => Same(f, video))) continue;
+
+                bool inFront = GetAncestor(browser.GetWindow(), 2) == foreground;
+                if (best != null && !inFront) continue;
+                if (selected.Length > 1) best = Same(selected[0], video) ? selected : new string[0];
+                else best = Paths(view, AllView);
+                if (inFront) break;
+            }
+            catch (COMException) { } // a window that is closing or is not a file list
+            catch (InvalidCastException) { }
+        }
+        if (best != null) return best;
+
+        // Not opened from an Explorer window: whole folder, by name, the way Explorer sorts names.
+        string[] files = Directory.GetFiles(Path.GetDirectoryName(video)).Where(IsVideo).ToArray();
+        Array.Sort(files, StrCmpLogicalW);
+        return files;
+    }
+
+    static string[] Paths(IFolderView view, uint which)
+    {
+        Guid id = typeof(IShellItemArray).GUID;
+        IShellItemArray items;
+        if (view.Items(which | ViewOrder, ref id, out items) != 0) return new string[0]; // nothing selected
+        var paths = new List<string>();
+        for (uint i = 0, n = items.GetCount(); i < n; i++)
+        {
+            string path;
+            if (items.GetItemAt(i).GetDisplayName(0x80058000, out path) == 0) paths.Add(path); // SIGDN_FILESYSPATH
+        }
+        return paths.Where(IsVideo).ToArray();
+    }
+
+    static bool IsVideo(string path) { return VideoTypes.Contains(Path.GetExtension(path).ToLowerInvariant()); }
+
+    static bool Same(string a, string b) { return string.Equals(a, b, StringComparison.OrdinalIgnoreCase); }
+
+    [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr window, uint flags);
+    [DllImport("user32.dll")] static extern bool AllowSetForegroundWindow(int processId);
+    [DllImport("shlwapi.dll", CharSet = CharSet.Unicode)] static extern int StrCmpLogicalW(string a, string b);
+
+    // Only the first methods of each COM interface are declared; the order must match Windows.
+    [ComImport, Guid("85CB6900-4D95-11CF-960C-0080C7F4EE85"), InterfaceType(ComInterfaceType.InterfaceIsDual)]
+    interface IShellWindows
+    {
+        int Count { get; }
+        [return: MarshalAs(UnmanagedType.IDispatch)] object Item(object index);
+    }
+
+    [ComImport, Guid("6D5140C1-7436-11CE-8034-00AA006009FA"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IServiceProvider
+    {
+        [return: MarshalAs(UnmanagedType.IUnknown)] object QueryService(ref Guid service, ref Guid id);
+    }
+
+    [ComImport, Guid("000214E2-0000-0000-C000-000000000046"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IShellBrowser
+    {
+        IntPtr GetWindow();
+        void ContextSensitiveHelp(); void InsertMenusSB(); void SetMenuSB(); void RemoveMenusSB();
+        void SetStatusTextSB(); void EnableModelessSB(); void TranslateAcceleratorSB(); void BrowseObject();
+        void GetViewStateStream(); void GetControlWindow(); void SendControlMsg();
+        [return: MarshalAs(UnmanagedType.IUnknown)] object QueryActiveShellView();
+    }
+
+    [ComImport, Guid("CDE725B0-CCC9-4519-917E-325D72FAB4CE"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IFolderView
+    {
+        void GetCurrentViewMode(); void SetCurrentViewMode(); void GetFolder(); void Item(); void ItemCount();
+        [PreserveSig] int Items(uint flags, ref Guid id, out IShellItemArray items);
+    }
+
+    [ComImport, Guid("B63EA76D-1F85-456F-A19C-48159EFA858B"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IShellItemArray
+    {
+        void BindToHandler(); void GetPropertyStore(); void GetPropertyDescriptionList(); void GetAttributes();
+        uint GetCount();
+        IShellItem GetItemAt(uint index);
+    }
+
+    [ComImport, Guid("43826D1E-E718-42EE-BC55-A1E261C37BFE"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IShellItem
+    {
+        void BindToHandler(); void GetParent();
+        [PreserveSig] int GetDisplayName(uint kind, [MarshalAs(UnmanagedType.LPWStr)] out string name);
+    }
+}
