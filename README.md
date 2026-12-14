@@ -168,6 +168,6 @@ This program is free software: you can redistribute it and/or modify it under th
 
 - Created and maintained by [Joncas0](https://github.com/Joncas0), developed with the help of Claude, an AI assistant by Anthropic.
 - [VLC media player](https://www.videolan.org/vlc/) is made by VideoLAN and the VLC authors. This repository contains no VLC code. It uses VLC's documented [Lua scripting interface](https://github.com/videolan/vlc/blob/3.0.x/share/lua/README.txt).
-- [vlc-next-in-folder](https://github.com/diegogliarte/vlc-next-in-folder) solves a similar problem with a fixed sort order. No code from it is used here.
+- [vlc-next-in-folder](https://github.com/diegogliarte/vlc-next-in-folder) solves a similar problem with a fixed sort order. We tried it before making this project. No code from it is used here.
 
 VideoLAN, VLC, and VLC media player are trademarks of VideoLAN. Windows is a trademark of Microsoft. They are used here only to say what this project works with.
