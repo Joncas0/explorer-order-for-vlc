@@ -29,43 +29,66 @@ public static class ExplorerOrder
     [STAThread]
     static void Main(string[] args)
     {
-        if (args.Length == 1 && args[0] == "--recycle")
+        string data = Path.Combine(Environment.GetEnvironmentVariable("APPDATA"), "vlc");
+        string deleted = Path.Combine(data, "explorer-order-delete.txt");
+        if (args.Length == 1 && args[0] == "--recycle") // VLC was not opened by this program
         {
-            Recycle(Path.Combine(Environment.GetEnvironmentVariable("APPDATA"), @"vlc\explorer-order-delete.txt"));
+            for (int i = 0; i < 100 && Recycle(deleted); i++) Thread.Sleep(100);
             return;
         }
         if (args.Length != 2) return;
         string vlc = args[0], video = args[1];
         try
         {
-            string data = Path.Combine(Environment.GetEnvironmentVariable("APPDATA"), "vlc");
             // "Open with" also sends music and other files here; those play the normal way.
             if (IsVideo(video) && ScriptIsOn(vlc, data))
             {
                 string[] order = FilesInExplorerOrder(video);
                 if (order.Length == 0) return; // another launch of this multi-selection does the work
-                if (PlayInOrder(vlc, Path.Combine(data, "explorer-order.txt"), order, video)) return;
+                if (PlayInOrder(vlc, Path.Combine(data, "explorer-order.txt"), order, video))
+                {
+                    StayWhileVlcRuns(deleted);
+                    return;
+                }
             }
         }
         catch (Exception e) { Trace.WriteLine("ExplorerOrder: " + e); }
 
         // Whatever went wrong above, the opened video must still play.
         Process.Start(vlc, "--started-from-file \"" + video + "\"");
+        StayWhileVlcRuns(deleted);
     }
 
-    /// Moves the files that video_delete.lua listed to the Recycle Bin, once VLC has closed them.
-    static void Recycle(string list)
+    /// Stays in the background while VLC runs, to move the videos deleted with the Delete key
+    /// to the Recycle Bin. Done here, no command window pops up. One copy is enough.
+    static void StayWhileVlcRuns(string deleted)
     {
-        for (int i = 0; i < 100 && File.Exists(list); i++) // VLC lets go when the next video starts
+        bool first;
+        using (new Mutex(true, @"Local\ExplorerOrderHelper", out first))
         {
-            try
-            {
-                string[] left = File.ReadAllLines(list).Where(f => File.Exists(f) && !TryRecycle(f)).ToArray();
-                if (left.Length == 0) { File.Delete(list); return; }
-            }
-            catch (IOException) { } // VLC is writing to the list
-            Thread.Sleep(100);
+            if (!first) return;
+            int session = Process.GetCurrentProcess().SessionId;
+            do { Recycle(deleted); Thread.Sleep(250); }
+            while (Process.GetProcessesByName("vlc").Any(p => p.SessionId == session));
+            Recycle(deleted); // VLC is closed, so no file is locked any more
         }
+    }
+
+    /// Moves the files that video_delete.lua listed to the Recycle Bin. A file that VLC still has
+    /// open stays listed for the next time. True while files are left.
+    static bool Recycle(string list)
+    {
+        string work = list + ".work"; // taken out of VLC's way, so it can keep adding files
+        try
+        {
+            if (File.Exists(list) && !File.Exists(work)) File.Move(list, work);
+            if (!File.Exists(work)) return false;
+            string[] left = File.ReadAllLines(work).Where(f => File.Exists(f) && !TryRecycle(f)).ToArray();
+            if (left.Length == 0) File.Delete(work);
+            else File.WriteAllLines(work, left);
+            return true;
+        }
+        catch (IOException) { return true; } // VLC is writing the list; try again
     }
 
     static bool TryRecycle(string file)

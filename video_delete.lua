@@ -3,7 +3,7 @@
 --
 -- The Delete key moves the file that is playing to the Recycle Bin, and plays the next one.
 -- VLC keeps the file open while it plays and a script cannot use the Recycle Bin, so this
--- lists the file and ExplorerOrder.exe moves it once VLC has let go of it.
+-- lists the file, and ExplorerOrder.exe moves it once VLC has let go of it.
 
 local DELETE = 0x00360000 -- VLC's code for the Delete key
 local LIST = vlc.config.userdatadir() .. "\\explorer-order-delete.txt"
@@ -25,6 +25,15 @@ local function delete_current()
 		vlc.misc.mwait(vlc.misc.mdate() + 100000)
 	end
 	vlc.playlist.delete(id)
+
+	-- ExplorerOrder.exe stays in the background while VLC runs, when it opened VLC, and takes the list.
+	for _ = 1, 10 do
+		local still = vlc.io.open(LIST, "rb")
+		if not still then return end
+		still:close()
+		vlc.misc.mwait(vlc.misc.mdate() + 100000)
+	end
+	-- VLC was opened some other way. Starting the program from a script shows a command window for a moment.
 	os.execute('start "" "' .. PROGRAM .. '" --recycle')
 end
 

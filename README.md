@@ -129,7 +129,7 @@ If anything goes wrong, the program opens the video in VLC the normal way.
 
 `video_rotate.lua` waits for the key and turns on VLC's own `transform` video filter, the same one as in **Tools > Effects and Filters > Video Effects > Geometry**.
 
-`video_delete.lua` waits for the Delete key, writes the file's path to `%APPDATA%\vlc\explorer-order-delete.txt`, and plays the next video. Then `ExplorerOrder.exe --recycle` waits until VLC has closed the file and sends it to the Recycle Bin. A VLC script cannot use the Recycle Bin by itself.
+`video_delete.lua` waits for the Delete key, writes the file's path to `%APPDATA%\vlc\explorer-order-delete.txt`, and plays the next video. `ExplorerOrder.exe` stays in the background while VLC is open, waits until VLC has closed the file, and sends it to the Recycle Bin. A VLC script cannot use the Recycle Bin by itself.
 
 ## Known limitations
 
@@ -141,7 +141,7 @@ If anything goes wrong, the program opens the video in VLC the normal way.
 - While a video is rotated, the processor turns the picture instead of the graphics card. On the author's PC (Ryzen 5 5500GT), 1080p at 60 pictures per second stays smooth, but 4K at 60 drops to about 25.
 - When you rotate in a normal window, VLC also resizes the window to fit the picture. To stop that, turn off **Resize interface to video size** in VLC's preferences.
 - When the playlist panel has the keyboard focus, Delete removes the item from the playlist (VLC's own behavior), and the file stays. Click the video first.
-- A black command window may flash for a moment when a file is deleted.
+- If VLC was opened some other way than by opening a video (for example from the Start menu), a black command window flashes for a moment when you delete a file.
 - VLC cannot load scripts if your Windows user name has characters outside your Windows language. The installer checks this and stops.
 
 ## Troubleshooting

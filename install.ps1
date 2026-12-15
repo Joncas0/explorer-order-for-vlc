@@ -56,7 +56,7 @@ if ($Uninstall) {
     if ($settings) { Save-Interfaces $others }
 
     # 3. Files.
-    @($ours | ForEach-Object { "$scripts\$_.lua" }) + $keyFile + "$env:APPDATA\vlc\explorer-order-delete.txt" + $folder | Where-Object { Test-Path $_ } | Remove-Item -Recurse -Force
+    @($ours | ForEach-Object { "$scripts\$_.lua" }) + $keyFile + "$env:APPDATA\vlc\explorer-order-delete.txt" + "$env:APPDATA\vlc\explorer-order-delete.txt.work" + $folder | Where-Object { Test-Path $_ } | Remove-Item -Recurse -Force
     'Uninstalled. VLC opens videos the normal way again.'
     return
 }
