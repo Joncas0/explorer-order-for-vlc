@@ -26,7 +26,7 @@ function Option($name) { [regex]::Match("$(Settings)", "(?m)^$name=([^\r\n]*)").
 function Command($name) { (Get-ItemProperty "HKCU:\Software\Classes\$name\shell\Open\command" -ErrorAction SilentlyContinue).'(default)' }
 function Hooks { @(Get-ChildItem HKCU:\Software\Classes -Recurse | Where-Object { $_.GetValue('') -like '*ExplorerOrder.exe*' }).Count }
 
-$ours = 'luaintf{intf=explorer_order}:luaintf{intf=video_rotate}'
+$ours = 'luaintf{intf=explorer_order}:luaintf{intf=video_rotate}:luaintf{intf=video_delete}'
 $env:APPDATA = "$root\Roaming"; $env:LOCALAPPDATA = "$root\Local"
 New-Item "Registry::$key" -Force | Out-Null
 Remove-PSDrive HKCU
@@ -35,7 +35,7 @@ try {
     '--- VLC was installed but never opened (no settings file yet)'
     Reset $null
     Installer
-    Check 'VLC loads our two scripts' (Option extraintf) $ours
+    Check 'VLC loads our scripts' (Option extraintf) $ours
     Check 'the rotate key is 3' (Get-Content "$env:APPDATA\vlc\video-rotate-key.txt") '3'
     Check 'no warning' ($script:message -match 'already') 'False'
     Check 'every video type and the Open with entry are hooked' (Hooks) 58

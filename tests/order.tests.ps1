@@ -3,7 +3,7 @@
 $ErrorActionPreference = 'Stop'
 $dir = Join-Path $env:TEMP "explorer-order-test-$PID"
 New-Item $dir -ItemType Directory | Out-Null
-& "$env:WINDIR\Microsoft.NET\Framework\v4.0.30319\csc.exe" -nologo -target:winexe "-out:$dir\test.exe" "$(Split-Path $PSScriptRoot)\ExplorerOrder.cs"
+& "$env:WINDIR\Microsoft.NET\Framework\v4.0.30319\csc.exe" -nologo -target:winexe -r:Microsoft.VisualBasic.dll "-out:$dir\test.exe" "$(Split-Path $PSScriptRoot)\ExplorerOrder.cs"
 [void][Reflection.Assembly]::Load([IO.File]::ReadAllBytes("$dir\test.exe"))
 Remove-Item "$dir\test.exe"
 $script:failed = 0

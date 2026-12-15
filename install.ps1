@@ -14,7 +14,7 @@ $exe     = "$folder\ExplorerOrder.exe"
 $vlcrc   = "$env:APPDATA\vlc\vlcrc"
 $keyFile = "$env:APPDATA\vlc\video-rotate-key.txt"
 $scripts = "$env:APPDATA\vlc\lua\intf"
-$ours    = 'explorer_order', 'video_rotate'
+$ours    = 'explorer_order', 'video_rotate', 'video_delete'
 $entries = $ours | ForEach-Object { "luaintf{intf=$_}" } # how VLC's "extraintf" setting names a script
 
 # VLC's settings file has one "name=value" per line, or "#name=" when the default is used.
@@ -52,11 +52,11 @@ if ($Uninstall) {
         }
     }
 
-    # 2. VLC settings: take out our two scripts and keep everything else.
+    # 2. VLC settings: take out our scripts and keep everything else.
     if ($settings) { Save-Interfaces $others }
 
     # 3. Files.
-    @($ours | ForEach-Object { "$scripts\$_.lua" }) + $keyFile + $folder | Where-Object { Test-Path $_ } | Remove-Item -Recurse -Force
+    @($ours | ForEach-Object { "$scripts\$_.lua" }) + $keyFile + "$env:APPDATA\vlc\explorer-order-delete.txt" + $folder | Where-Object { Test-Path $_ } | Remove-Item -Recurse -Force
     'Uninstalled. VLC opens videos the normal way again.'
     return
 }
@@ -81,11 +81,11 @@ if ($PSScriptRoot -ne $folder) { # to repair or uninstall after the download is 
     Copy-Item "$PSScriptRoot\install.ps1", "$PSScriptRoot\ExplorerOrder.cs" $folder
     $ours | ForEach-Object { Copy-Item "$PSScriptRoot\$_.lua" $folder }
 }
-& "$env:WINDIR\Microsoft.NET\Framework\v4.0.30319\csc.exe" -nologo -target:winexe -optimize+ "-out:$exe" "$folder\ExplorerOrder.cs"
+& "$env:WINDIR\Microsoft.NET\Framework\v4.0.30319\csc.exe" -nologo -target:winexe -optimize+ -r:Microsoft.VisualBasic.dll "-out:$exe" "$folder\ExplorerOrder.cs"
 if ($LASTEXITCODE) { throw 'Compiling ExplorerOrder.cs failed.' }
 $ours | ForEach-Object { Copy-Item "$folder\$_.lua" $scripts }
 
-# 2. VLC settings: load our two scripts, next to any other interface the user has turned on.
+# 2. VLC settings: load our scripts, next to any other interface the user has turned on.
 Save-Interfaces ($others + $entries)
 
 # The key that rotates the video. It stays as it is when the user has chosen another one.

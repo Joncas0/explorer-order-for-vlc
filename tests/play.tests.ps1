@@ -15,7 +15,7 @@ function Open($file) { # not Start-Process -Wait: that would also wait for VLC t
 New-Item "$root\Roaming" -ItemType Directory | Out-Null
 New-Item "$root\Roaming\vlc" -ItemType Junction -Value $data | Out-Null
 $env:APPDATA = "$root\Roaming"
-& "$env:WINDIR\Microsoft.NET\Framework\v4.0.30319\csc.exe" -nologo -target:winexe "-out:$root\ExplorerOrder.exe" "$repo\ExplorerOrder.cs"
+& "$env:WINDIR\Microsoft.NET\Framework\v4.0.30319\csc.exe" -nologo -target:winexe -r:Microsoft.VisualBasic.dll "-out:$root\ExplorerOrder.exe" "$repo\ExplorerOrder.cs"
 
 # One minute of silence each. Names with characters that are special in web addresses; sizes differ.
 foreach ($f in @('clip 1.avi', 61), @('clip 2 #5.avi', 90), @("clip 3 $([char]0x65E5) & 50%.avi", 70), @('clip 10.avi', 80), @('notes.txt', 60)) {

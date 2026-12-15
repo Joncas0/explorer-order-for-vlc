@@ -12,6 +12,7 @@ using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
 using System.Threading;
+using Microsoft.VisualBasic.FileIO; // the Recycle Bin
 
 [assembly: AssemblyTitle("Explorer Order (plays in VLC)")] // the name Windows shows in the Open with list
 
@@ -28,6 +29,11 @@ public static class ExplorerOrder
     [STAThread]
     static void Main(string[] args)
     {
+        if (args.Length == 1 && args[0] == "--recycle")
+        {
+            Recycle(Path.Combine(Environment.GetEnvironmentVariable("APPDATA"), @"vlc\explorer-order-delete.txt"));
+            return;
+        }
         if (args.Length != 2) return;
         string vlc = args[0], video = args[1];
         try
@@ -45,6 +51,29 @@ public static class ExplorerOrder
 
         // Whatever went wrong above, the opened video must still play.
         Process.Start(vlc, "--started-from-file \"" + video + "\"");
+    }
+
+    /// Moves the files that video_delete.lua listed to the Recycle Bin, once VLC has closed them.
+    static void Recycle(string list)
+    {
+        for (int i = 0; i < 100 && File.Exists(list); i++) // VLC lets go when the next video starts
+        {
+            try
+            {
+                string[] left = File.ReadAllLines(list).Where(f => File.Exists(f) && !TryRecycle(f)).ToArray();
+                if (left.Length == 0) { File.Delete(list); return; }
+            }
+            catch (IOException) { } // VLC is writing to the list
+            Thread.Sleep(100);
+        }
+    }
+
+    static bool TryRecycle(string file)
+    {
+        try { using (File.Open(file, FileMode.Open, FileAccess.ReadWrite, FileShare.None)) { } }
+        catch (IOException) { return false; } // VLC still has it open
+        FileSystem.DeleteFile(file, UIOption.OnlyErrorDialogs, RecycleOption.SendToRecycleBin);
+        return true;
     }
 
     /// False after the user resets VLC's preferences, restores an old copy of them, or moves to VLC 4.
