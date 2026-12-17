@@ -4,7 +4,7 @@ Open a video from Windows File Explorer, and VLC plays the whole folder **in the
 
 Sorted by date, size, length, or name, up or down: what Explorer shows is what VLC plays.
 
-It also adds two keys that VLC 3 does not have: **3** to [rotate the video](#rotate-the-video), and **Delete** to [move the video to the Recycle Bin](#delete-the-video).
+It also adds keys that VLC 3 does not have: **3** to [rotate the video](#rotate-the-video), **Delete** to [move the video to the Recycle Bin](#delete-the-video), and **4** to [select the video in File Explorer](#select-the-video-in-file-explorer).
 
 > This is an independent project. It is not made, endorsed, or supported by VideoLAN.
 
@@ -87,6 +87,14 @@ Press **Delete** while a video plays. VLC plays the next video, and the one you 
 
 The file moves a moment after the next video starts, because VLC keeps a file locked while it plays it.
 
+### Select the video in File Explorer
+
+Review videos in VLC with their folder open in File Explorer. Press **4** on each video you want to keep, rename or move. It becomes selected in Explorer, like a Ctrl+click. Press **4** again on it to unselect it. When you are done, switch to Explorer once and work on all the selected files together.
+
+- Files you selected yourself stay selected.
+- VLC keeps the keyboard and keeps playing. Explorer's windows do not move.
+- VLC shows "Selected in Explorer" or "Unselected in Explorer" for a moment. If the folder is not open in Explorer, it says so, and nothing happens.
+
 VLC's own shortcuts are in **Tools > Preferences > Hotkeys**. Choose a key that is not in that list. If VLC already uses the key, both things happen. The installer warns you about this.
 
 ## Uninstall
@@ -108,7 +116,7 @@ VLC itself is not modified. No VLC file is replaced.
 | Where | What |
 |---|---|
 | `%LOCALAPPDATA%\ExplorerOrder\` | New folder: the program, its source, and the installer |
-| `%APPDATA%\vlc\lua\intf\` | Three new scripts that VLC loads: `explorer_order.lua`, `video_rotate.lua` and `video_delete.lua` |
+| `%APPDATA%\vlc\lua\intf\` | Three new scripts that VLC loads: `explorer_order.lua`, `video_rotate.lua` and `explorer_keys.lua` |
 | `%APPDATA%\vlc\video-rotate-key.txt` | New file: the key that rotates the video |
 | `%APPDATA%\vlc\vlcrc` | One setting: the three scripts are added to `extraintf`. Other interfaces and scripts you use stay on. |
 | `HKEY_CURRENT_USER\Software\Classes` | The "open" command of VLC's 57 video types, and of VLC in the **Open with** list, for your Windows user only |
@@ -129,7 +137,7 @@ If anything goes wrong, the program opens the video in VLC the normal way.
 
 `video_rotate.lua` waits for the key and turns on VLC's own `transform` video filter, the same one as in **Tools > Effects and Filters > Video Effects > Geometry**.
 
-`video_delete.lua` waits for the Delete key, writes the file's path to `%APPDATA%\vlc\explorer-order-delete.txt`, and plays the next video. `ExplorerOrder.exe` stays in the background while VLC is open, waits until VLC has closed the file, and sends it to the Recycle Bin. A VLC script cannot use the Recycle Bin by itself.
+`explorer_keys.lua` waits for the Delete and 4 keys and writes the file's full path to a request file in `%APPDATA%\vlc\`. `ExplorerOrder.exe` stays in the background while VLC is open and carries out the request: it sends the file to the Recycle Bin once VLC has closed it, or selects or unselects it in the Explorer window of its folder. A VLC script cannot reach the Recycle Bin or Explorer by itself.
 
 ## Known limitations
 
@@ -141,7 +149,8 @@ If anything goes wrong, the program opens the video in VLC the normal way.
 - While a video is rotated, the processor turns the picture instead of the graphics card. On the author's PC (Ryzen 5 5500GT), 1080p at 60 pictures per second stays smooth, but 4K at 60 drops to about 25.
 - When you rotate in a normal window, VLC also resizes the window to fit the picture. To stop that, turn off **Resize interface to video size** in VLC's preferences.
 - When the playlist panel has the keyboard focus, Delete removes the item from the playlist (VLC's own behavior), and the file stays. Click the video first.
-- If VLC was opened some other way than by opening a video (for example from the Start menu), a black command window flashes for a moment when you delete a file.
+- If VLC was opened some other way than by opening a video (for example from the Start menu), a black command window flashes for a moment the first time you press Delete or 4.
+- 4 works when the video's own folder is open in Explorer, not in search results or the desktop. If the folder is open in several windows or tabs, the first one found is used.
 - VLC cannot load scripts if your Windows user name has characters outside your Windows language. The installer checks this and stops.
 
 ## Troubleshooting

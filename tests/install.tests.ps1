@@ -26,7 +26,7 @@ function Option($name) { [regex]::Match("$(Settings)", "(?m)^$name=([^\r\n]*)").
 function Command($name) { (Get-ItemProperty "HKCU:\Software\Classes\$name\shell\Open\command" -ErrorAction SilentlyContinue).'(default)' }
 function Hooks { @(Get-ChildItem HKCU:\Software\Classes -Recurse | Where-Object { $_.GetValue('') -like '*ExplorerOrder.exe*' }).Count }
 
-$ours = 'luaintf{intf=explorer_order}:luaintf{intf=video_rotate}:luaintf{intf=video_delete}'
+$ours = 'luaintf{intf=explorer_order}:luaintf{intf=video_rotate}:luaintf{intf=explorer_keys}'
 $env:APPDATA = "$root\Roaming"; $env:LOCALAPPDATA = "$root\Local"
 New-Item "Registry::$key" -Force | Out-Null
 Remove-PSDrive HKCU

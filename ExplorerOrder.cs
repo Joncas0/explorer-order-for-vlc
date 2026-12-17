@@ -30,10 +30,9 @@ public static class ExplorerOrder
     static void Main(string[] args)
     {
         string data = Path.Combine(Environment.GetEnvironmentVariable("APPDATA"), "vlc");
-        string deleted = Path.Combine(data, "explorer-order-delete.txt");
-        if (args.Length == 1 && args[0] == "--recycle") // VLC was not opened by this program
+        if (args.Length == 1 && args[0] == "--stay") // started by explorer_keys.lua: VLC was opened another way
         {
-            for (int i = 0; i < 100 && Recycle(deleted); i++) Thread.Sleep(100);
+            StayWhileVlcRuns(data);
             return;
         }
         if (args.Length != 2) return;
@@ -47,7 +46,7 @@ public static class ExplorerOrder
                 if (order.Length == 0) return; // another launch of this multi-selection does the work
                 if (PlayInOrder(vlc, Path.Combine(data, "explorer-order.txt"), order, video))
                 {
-                    StayWhileVlcRuns(deleted);
+                    StayWhileVlcRuns(data);
                     return;
                 }
             }
@@ -56,40 +55,83 @@ public static class ExplorerOrder
 
         // Whatever went wrong above, the opened video must still play.
         Process.Start(vlc, "--started-from-file \"" + video + "\"");
-        StayWhileVlcRuns(deleted);
+        StayWhileVlcRuns(data);
     }
 
-    /// Stays in the background while VLC runs, to move the videos deleted with the Delete key
-    /// to the Recycle Bin. Done here, no command window pops up. One copy is enough.
-    static void StayWhileVlcRuns(string deleted)
+    /// Stays in the background while VLC runs, and does what the Delete and 4 keys ask for
+    /// (explorer_keys.lua). Done here, no command window pops up. One copy is enough.
+    static void StayWhileVlcRuns(string data)
     {
+        string deleted = Path.Combine(data, "explorer-order-delete.txt");
+        string select = Path.Combine(data, "explorer-order-select.txt");
         bool first;
         using (new Mutex(true, @"Local\ExplorerOrderHelper", out first))
         {
             if (!first) return;
             int session = Process.GetCurrentProcess().SessionId;
-            do { Recycle(deleted); Thread.Sleep(250); }
+            do { Recycle(deleted); ToggleSelections(select, Path.Combine(data, "explorer-order-message.txt")); Thread.Sleep(250); }
             while (Process.GetProcessesByName("vlc").Any(p => p.SessionId == session));
             Recycle(deleted); // VLC is closed, so no file is locked any more
         }
     }
 
-    /// Moves the files that video_delete.lua listed to the Recycle Bin. A file that VLC still has
-    /// open stays listed for the next time. True while files are left.
-    static bool Recycle(string list)
+    /// Moves the files that explorer_keys.lua listed to the Recycle Bin. A file that VLC still has
+    /// open stays listed for the next time.
+    static void Recycle(string list)
     {
         string work = list + ".work"; // taken out of VLC's way, so it can keep adding files
         try
         {
             if (File.Exists(list) && !File.Exists(work)) File.Move(list, work);
-            if (!File.Exists(work)) return false;
+            if (!File.Exists(work)) return;
             string[] left = File.ReadAllLines(work).Where(f => File.Exists(f) && !TryRecycle(f)).ToArray();
             if (left.Length == 0) File.Delete(work);
             else File.WriteAllLines(work, left);
-            return true;
         }
-        catch (IOException) { return true; } // VLC is writing the list; try again
+        catch (IOException) { } // VLC is writing the list; next time
     }
+
+    /// For each file that explorer_keys.lua listed: selects it in the Explorer window of its folder,
+    /// or unselects it when it is selected, like Ctrl+click. Writes the result for VLC to show.
+    static void ToggleSelections(string list, string message)
+    {
+        string work = list + ".work";
+        try { File.Move(list, work); } catch (IOException) { return; } // nothing asked, or VLC is writing
+        string[] files = File.ReadAllLines(work);
+        File.Delete(work);
+        foreach (string file in files) File.WriteAllText(message, ToggleSelection(file));
+    }
+
+    static string ToggleSelection(string file)
+    {
+        var windows = (IShellWindows)Activator.CreateInstance(
+            Type.GetTypeFromCLSID(new Guid("9BA05972-F6A8-11CF-A442-00A0C90A8F39")));
+        for (int i = 0; i < windows.Count; i++)
+        {
+            try
+            {
+                object view = Get(windows.Item(i), "Document"), folder = Get(view, "Folder");
+                if (!Same((string)Get(Get(folder, "Self"), "Path"), Path.GetDirectoryName(file))) continue;
+                object item = Call(folder, "ParseName", Path.GetFileName(file));
+                if (item == null) return "Not found in Explorer";
+
+                object selection = Call(view, "SelectedItems");
+                bool selected = false;
+                for (int n = 0, count = (int)Get(selection, "Count"); n < count && !selected; n++)
+                    selected = Same((string)Get(Call(selection, "Item", n), "Path"), file);
+
+                Call(view, "SelectItem", item, selected ? 0 : 1); // 0 = unselect, 1 = add to the selection; no focus, no scrolling
+                return selected ? "Unselected in Explorer" : "Selected in Explorer";
+            }
+            catch (COMException) { } // a window that is closing or is not a folder
+            catch (InvalidCastException) { }
+        }
+        return "Open its folder in Explorer first";
+    }
+
+    // Explorer's scripting objects, the same ones PowerShell and VBScript use.
+    static object Get(object target, string name) { return target.GetType().InvokeMember(name, BindingFlags.GetProperty, null, target, null); }
+    static object Call(object target, string name, params object[] args) { return target.GetType().InvokeMember(name, BindingFlags.InvokeMethod, null, target, args); }
 
     static bool TryRecycle(string file)
     {

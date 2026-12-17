@@ -14,7 +14,7 @@ $exe     = "$folder\ExplorerOrder.exe"
 $vlcrc   = "$env:APPDATA\vlc\vlcrc"
 $keyFile = "$env:APPDATA\vlc\video-rotate-key.txt"
 $scripts = "$env:APPDATA\vlc\lua\intf"
-$ours    = 'explorer_order', 'video_rotate', 'video_delete'
+$ours    = 'explorer_order', 'video_rotate', 'explorer_keys'
 $entries = $ours | ForEach-Object { "luaintf{intf=$_}" } # how VLC's "extraintf" setting names a script
 
 # VLC's settings file has one "name=value" per line, or "#name=" when the default is used.
@@ -56,7 +56,8 @@ if ($Uninstall) {
     if ($settings) { Save-Interfaces $others }
 
     # 3. Files.
-    @($ours | ForEach-Object { "$scripts\$_.lua" }) + $keyFile + "$env:APPDATA\vlc\explorer-order-delete.txt" + "$env:APPDATA\vlc\explorer-order-delete.txt.work" + $folder | Where-Object { Test-Path $_ } | Remove-Item -Recurse -Force
+    @($ours | ForEach-Object { "$scripts\$_.lua" }) + $keyFile + $folder | Where-Object { Test-Path $_ } | Remove-Item -Recurse -Force
+    Get-ChildItem "$env:APPDATA\vlc" -Filter 'explorer-order-*' | Remove-Item # requests that were never carried out
     'Uninstalled. VLC opens videos the normal way again.'
     return
 }
