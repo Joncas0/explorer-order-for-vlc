@@ -69,7 +69,12 @@ public static class ExplorerOrder
         {
             if (!first) return;
             int session = Process.GetCurrentProcess().SessionId;
-            do { Recycle(deleted); ToggleSelections(select, Path.Combine(data, "explorer-order-message.txt")); Thread.Sleep(250); }
+            do
+            {
+                try { Recycle(deleted); ToggleSelections(select, Path.Combine(data, "explorer-order-message.txt")); }
+                catch (Exception e) { Trace.WriteLine("ExplorerOrder: " + e); } // e.g. an Explorer window closed meanwhile; keep going
+                Thread.Sleep(250);
+            }
             while (Process.GetProcessesByName("vlc").Any(p => p.SessionId == session));
             Recycle(deleted); // VLC is closed, so no file is locked any more
         }
@@ -104,29 +109,43 @@ public static class ExplorerOrder
 
     static string ToggleSelection(string file)
     {
+        foreach (object view in FolderViews(Path.GetDirectoryName(file)))
+        {
+            object item = Call(Get(view, "Folder"), "ParseName", Path.GetFileName(file));
+            if (item == null) return "Not found in Explorer";
+            bool selected = SelectedPaths(view).Any(f => Same(f, file));
+            Call(view, "SelectItem", item, selected ? 0 : 1); // 0 = unselect, 1 = add to the selection; no focus, no scrolling
+            return selected ? "Unselected in Explorer" : "Selected in Explorer";
+        }
+        return "Open its folder in Explorer first";
+    }
+
+    /// The open Explorer windows and tabs that show this folder.
+    static IEnumerable<object> FolderViews(string folder)
+    {
         var windows = (IShellWindows)Activator.CreateInstance(
             Type.GetTypeFromCLSID(new Guid("9BA05972-F6A8-11CF-A442-00A0C90A8F39")));
         for (int i = 0; i < windows.Count; i++)
         {
+            object view = null;
             try
             {
-                object view = Get(windows.Item(i), "Document"), folder = Get(view, "Folder");
-                if (!Same((string)Get(Get(folder, "Self"), "Path"), Path.GetDirectoryName(file))) continue;
-                object item = Call(folder, "ParseName", Path.GetFileName(file));
-                if (item == null) return "Not found in Explorer";
-
-                object selection = Call(view, "SelectedItems");
-                bool selected = false;
-                for (int n = 0, count = (int)Get(selection, "Count"); n < count && !selected; n++)
-                    selected = Same((string)Get(Call(selection, "Item", n), "Path"), file);
-
-                Call(view, "SelectItem", item, selected ? 0 : 1); // 0 = unselect, 1 = add to the selection; no focus, no scrolling
-                return selected ? "Unselected in Explorer" : "Selected in Explorer";
+                view = Get(windows.Item(i), "Document");
+                if (!Same((string)Get(Get(Get(view, "Folder"), "Self"), "Path"), folder)) view = null;
             }
             catch (COMException) { } // a window that is closing or is not a folder
             catch (InvalidCastException) { }
+            if (view != null) yield return view;
         }
-        return "Open its folder in Explorer first";
+    }
+
+    static List<string> SelectedPaths(object view)
+    {
+        object selection = Call(view, "SelectedItems");
+        var paths = new List<string>();
+        for (int n = 0, count = (int)Get(selection, "Count"); n < count; n++)
+            paths.Add((string)Get(Call(selection, "Item", n), "Path"));
+        return paths;
     }
 
     // Explorer's scripting objects, the same ones PowerShell and VBScript use.
@@ -137,7 +156,22 @@ public static class ExplorerOrder
     {
         try { using (File.Open(file, FileMode.Open, FileAccess.ReadWrite, FileShare.None)) { } }
         catch (IOException) { return false; } // VLC still has it open
+        // Explorer may clear its selection when a file leaves the folder, so put the selection back.
+        var kept = new List<string>();
+        foreach (object view in FolderViews(Path.GetDirectoryName(file)))
+            kept.AddRange(SelectedPaths(view).Where(f => !Same(f, file)));
         FileSystem.DeleteFile(file, UIOption.OnlyErrorDialogs, RecycleOption.SendToRecycleBin);
+        Thread.Sleep(300); // let Explorer notice the change first
+        foreach (object view in FolderViews(Path.GetDirectoryName(file)))
+        {
+            object folder = Get(view, "Folder");
+            var now = SelectedPaths(view);
+            foreach (string f in kept.Where(k => !now.Any(n => Same(n, k))))
+            {
+                object item = Call(folder, "ParseName", Path.GetFileName(f));
+                if (item != null) Call(view, "SelectItem", item, 1);
+            }
+        }
         return true;
     }
 
