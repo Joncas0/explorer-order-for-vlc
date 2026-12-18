@@ -75,7 +75,11 @@ while true do
 		-- VLC remembers the last key. Clearing it makes a second press of the same key visible.
 		vlc.var.set(libvlc, "key-pressed", 0)
 		local ok, err = pcall(key == DELETE and delete or select)
-		if not ok then vlc.msg.err("explorer_keys: " .. tostring(err)) end
+		if not ok then
+			-- VLC says this once, when it closes. Going on would keep VLC running without a window.
+			if tostring(err):find("Interrupted", 1, true) then return end
+			vlc.msg.err("explorer_keys: " .. tostring(err))
+		end
 	end
 	wait(0.02)
 end

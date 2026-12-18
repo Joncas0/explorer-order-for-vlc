@@ -10,6 +10,7 @@ using System.IO;
 using System.Linq;
 using System.Reflection;
 using System.Runtime.InteropServices;
+using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
 using Microsoft.VisualBasic.FileIO; // the Recycle Bin
@@ -68,14 +69,15 @@ public static class ExplorerOrder
         using (new Mutex(true, @"Local\ExplorerOrderHelper", out first))
         {
             if (!first) return;
-            int session = Process.GetCurrentProcess().SessionId;
+            Process vlc = null;
             do
             {
                 try { Recycle(deleted); ToggleSelections(select, Path.Combine(data, "explorer-order-message.txt")); }
                 catch (Exception e) { Trace.WriteLine("ExplorerOrder: " + e); } // e.g. an Explorer window closed meanwhile; keep going
-                Thread.Sleep(250);
+                // Waiting on one VLC is much lighter than listing all programs four times a second.
+                if (vlc == null || vlc.WaitForExit(250)) vlc = RunningVlcs().FirstOrDefault();
             }
-            while (Process.GetProcessesByName("vlc").Any(p => p.SessionId == session));
+            while (vlc != null);
             Recycle(deleted); // VLC is closed, so no file is locked any more
         }
     }
@@ -100,8 +102,9 @@ public static class ExplorerOrder
     /// or unselects it when it is selected, like Ctrl+click. Writes the result for VLC to show.
     static void ToggleSelections(string list, string message)
     {
+        if (!File.Exists(list)) return;
         string work = list + ".work";
-        try { File.Move(list, work); } catch (IOException) { return; } // nothing asked, or VLC is writing
+        try { File.Move(list, work); } catch (IOException) { return; } // VLC is writing the list; next time
         string[] files = File.ReadAllLines(work);
         File.Delete(work);
         foreach (string file in files) File.WriteAllText(message, ToggleSelection(file));
@@ -184,18 +187,54 @@ public static class ExplorerOrder
             && Regex.IsMatch(settings, @"(?m)^extraintf=.*luaintf\{intf=explorer_order\}");
     }
 
+    static Process[] RunningVlcs()
+    {
+        int session = Process.GetCurrentProcess().SessionId; // ignore VLC of other signed-in users
+        return Process.GetProcessesByName("vlc").Where(p => p.SessionId == session).ToArray();
+    }
+
+    /// VLC sometimes keeps running after its window was closed. It would take every video that is opened
+    /// and show nothing, so it is ended here. True when this VLC is gone.
+    static bool EndIfHung(Process p, string vlc)
+    {
+        if (p.HasExited) return true;
+        if (HasQtWindow(p.Id) || (DateTime.Now - p.StartTime).TotalSeconds < 10) return false; // open, or still starting
+        // Only a VLC that had a window: not one that converts a file from the command line, and not another copy.
+        if (!Same(p.MainModule.FileName, vlc) ||
+            !p.Modules.Cast<ProcessModule>().Any(m => Same(m.ModuleName, "libqt_plugin.dll"))) return false;
+        if (!p.WaitForExit(1000)) p.Kill(); // it may just be closing
+        p.WaitForExit();
+        return true;
+    }
+
+    /// Also true when VLC is minimized to the tray: its windows are then hidden, not gone.
+    static bool HasQtWindow(int process)
+    {
+        bool found = false;
+        EnumWindows((window, _) =>
+        {
+            int owner;
+            GetWindowThreadProcessId(window, out owner);
+            var name = new StringBuilder(32);
+            if (owner == process && GetClassName(window, name, name.Capacity) > 0) found = name.ToString().StartsWith("Qt");
+            return !found;
+        }, IntPtr.Zero);
+        return found;
+    }
+
     static bool PlayInOrder(string vlc, string queue, string[] order, string video)
     {
         int start = Array.FindIndex(order, f => Same(f, video)) + 1;
         if (start == 0) return false;
+        bool running = false;
+        foreach (Process p in RunningVlcs()) if (!EndIfHung(p, vlc)) running = true;
+
         string temp = queue + "." + Process.GetCurrentProcess().Id;
         File.WriteAllLines(temp, new[] { start.ToString() }.Concat(order)); // UTF-8, no BOM
         File.Delete(queue);
         File.Move(temp, queue); // VLC never sees a half-written file
 
         AllowSetForegroundWindow(-1); // let VLC come to the front
-        int session = Process.GetCurrentProcess().SessionId; // ignore VLC of other signed-in users
-        bool running = Process.GetProcessesByName("vlc").Any(p => p.SessionId == session);
         if (!running) Process.Start(vlc);
 
         // VLC deletes the file when it takes it. Starting VLC can take long on a slow disk.
@@ -270,6 +309,10 @@ public static class ExplorerOrder
     [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr window, uint flags);
     [DllImport("user32.dll")] static extern bool AllowSetForegroundWindow(int processId);
+    delegate bool WindowCallback(IntPtr window, IntPtr info);
+    [DllImport("user32.dll")] static extern bool EnumWindows(WindowCallback callback, IntPtr info);
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out int process);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr window, StringBuilder name, int size);
     [DllImport("shlwapi.dll", CharSet = CharSet.Unicode)] static extern int StrCmpLogicalW(string a, string b);
 
     // Only the first methods of each COM interface are declared; the order must match Windows.
