@@ -173,6 +173,7 @@ powershell -STA -ExecutionPolicy Bypass -File tests\order.tests.ps1
 powershell -ExecutionPolicy Bypass -File tests\install.tests.ps1
 powershell -STA -ExecutionPolicy Bypass -File tests\play.tests.ps1
 powershell -STA -ExecutionPolicy Bypass -File tests\rotate.tests.ps1
+powershell -STA -ExecutionPolicy Bypass -File tests\close.tests.ps1
 ```
 
 They use temporary folders, a temporary registry key, and a private copy of your VLC. Your own VLC settings are not touched.
